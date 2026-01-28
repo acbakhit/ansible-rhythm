@@ -99,6 +99,20 @@ void set_mode_arc(void) {
 		resume_cycles();
 		update_leds(2);
 		break;
+	case mArcRhythm:
+		// print_dbg("\r\n> mode arc rhythm");
+		app_event_handlers[kEventKey] = &handler_RhythmKey;
+		app_event_handlers[kEventTr] = &handler_RhythmTr;
+		app_event_handlers[kEventTrNormal] = &handler_RhythmTrNormal;
+		app_event_handlers[kEventMonomeRingEnc] = &handler_RhythmEnc;
+		app_event_handlers[kEventMonomeRefresh] = &handler_RhythmRefresh;
+		clock = &clock_rhythm;
+		// clock_set() is called in resume_rhythm() after loading preset and calculating clock_period
+		if (!leader_mode) init_i2c_follower(0x75);  // II_RH_ADDR = 0x75
+		process_ii = &ii_rhythm;
+		resume_rhythm();
+		update_leds(3);
+		break;
 	default:
 		break;
 	}
@@ -210,6 +224,7 @@ void ii_arc(uint8_t* d, uint8_t len) {
 
 static void key_long_levels(uint8_t key);
 static void key_long_cycles(uint8_t key);
+static void key_long_rhythm(uint8_t key);
 
 static void generate_scales(uint8_t n);
 
@@ -235,6 +250,9 @@ void arc_keytimer(void) {
 			case mArcCycles:
 				key_long_cycles(0);
 				break;
+			case mArcRhythm:
+				key_long_rhythm(0);
+				break;
 			default:
 				break;
 			}
@@ -250,6 +268,9 @@ void arc_keytimer(void) {
 				break;
 			case mArcCycles:
 				key_long_cycles(1);
+				break;
+			case mArcRhythm:
+				key_long_rhythm(1);
 				break;
 			default:
 				break;
@@ -1970,6 +1991,608 @@ void refresh_cycles_config_div(void) {
 	}
 }
 
+
+
+////////////////////////////////////////////////////////////////////////////////
+// RHYTHM - Euclidean Rhythm Generator
+////////////////////////////////////////////////////////////////////////////////
+
+// Global state
+rhythm_pattern_t a;
+static uint8_t step_position[4];
+static bool trigger_state[4];
+static softTimer_t gate_timer[4] = {
+	{ .next = NULL, .prev = NULL },
+	{ .next = NULL, .prev = NULL },
+	{ .next = NULL, .prev = NULL },
+	{ .next = NULL, .prev = NULL }
+};
+static uint8_t edit_mode;       // 0=play, 1=div, 2=rot, 3=pitch, 4=gate, 5=scale, 6=oct, 7=config
+static uint8_t config_param;    // Which config param (0=tempo, 1=clock_div, 2=sync, 3=mutes)
+static bool euclidean_patterns[4][32];
+static uint8_t arc_preset = 0;
+static bool ext_clock;  // External clock detected
+
+// Gate timer callbacks
+static void rhythm_gate_off_0(void* o) {
+	timer_remove(&gate_timer[0]);
+	clr_tr(TR1);
+	trigger_state[0] = false;
+}
+
+static void rhythm_gate_off_1(void* o) {
+	timer_remove(&gate_timer[1]);
+	clr_tr(TR2);
+	trigger_state[1] = false;
+}
+
+static void rhythm_gate_off_2(void* o) {
+	timer_remove(&gate_timer[2]);
+	clr_tr(TR3);
+	trigger_state[2] = false;
+}
+
+static void rhythm_gate_off_3(void* o) {
+	timer_remove(&gate_timer[3]);
+	clr_tr(TR4);
+	trigger_state[3] = false;
+}
+
+// Euclidean rhythm generator - Bjorklund's algorithm
+static void generate_euclidean_pattern(uint8_t track) {
+	uint8_t fill = a.tracks[track].fill;
+	uint8_t division = a.tracks[track].division;
+	int8_t rotation = a.tracks[track].rotation;
+
+	// Clear pattern first
+	memset(euclidean_patterns[track], 0, 32);
+
+	// Handle edge cases
+	if (division == 0 || fill == 0) {
+		return;
+	}
+	if (fill >= division) {
+		// All steps are hits
+		for (uint8_t i = 0; i < division; i++) {
+			euclidean_patterns[track][i] = true;
+		}
+		return;
+	}
+
+	// Bjorklund's algorithm - distribute 'fill' hits across 'division' steps
+	// Using simplified bucket distribution method
+	uint8_t bucket[32];
+	uint8_t remainder[32];
+	uint8_t count = 0;
+
+	// Initialize: fill buckets with hits, others empty
+	for (uint8_t i = 0; i < fill; i++) {
+		bucket[i] = 1;
+		remainder[i] = 0;
+	}
+	for (uint8_t i = fill; i < division; i++) {
+		bucket[i] = 0;
+		remainder[i] = 0;
+	}
+
+	// Distribute
+	uint8_t divisor = division - fill;
+
+	while (divisor > 1) {
+		count = 0;
+		for (uint8_t i = 0; i < divisor; i++) {
+			bucket[i] += bucket[fill + i];
+			remainder[i] += remainder[fill + i];
+			if (remainder[fill + i] > 0 || bucket[fill + i] > 0) {
+				count++;
+			}
+		}
+
+		uint8_t temp_divisor = divisor;
+		divisor = fill - count;
+		fill = count;
+
+		if (divisor <= 0) break;
+	}
+
+	// Build pattern from buckets
+	uint8_t step = 0;
+	for (uint8_t i = 0; i < fill; i++) {
+		euclidean_patterns[track][step++] = true;
+		for (uint8_t j = 0; j < bucket[i]; j++) {
+			if (step < division) {
+				euclidean_patterns[track][step++] = false;
+			}
+		}
+	}
+
+	// Apply rotation
+	if (rotation != 0) {
+		bool temp[32];
+		memcpy(temp, euclidean_patterns[track], 32);
+		for (uint8_t i = 0; i < division; i++) {
+			int32_t new_pos = (i + rotation) % division;
+			if (new_pos < 0) new_pos += division;
+			euclidean_patterns[track][new_pos] = temp[i];
+		}
+	}
+}
+
+static bool get_euclidean_step(uint8_t track, uint8_t step) {
+	if (a.tracks[track].division == 0) return false;
+	return euclidean_patterns[track][step % a.tracks[track].division];
+}
+
+// Initialize with default values
+void default_rhythm(void) {
+	uint8_t i, p;
+
+	// Set sensible defaults for first pattern
+	for (i = 0; i < 4; i++) {
+		a.tracks[i].fill = 8;
+		a.tracks[i].division = 16;
+		a.tracks[i].rotation = 0;
+		a.tracks[i].pitch = 60 + (i * 7);  // Spread out pitches
+		a.tracks[i].gate_length = 50;  // 50ms default gate
+		a.tracks[i].mute = false;
+		a.tracks[i].scale = 0;  // Chromatic
+		a.tracks[i].octave = 2;  // Middle octave
+	}
+
+	a.tempo = 120;
+	a.clock_div = 1;
+	a.sync_mode = false;
+	a.clock_period = (60000 / a.tempo) / 4;  // Calculate default clock period (125ms for 120 BPM)
+
+	// Copy to all presets in flash
+	for (p = 0; p < ARC_NUM_PRESETS; p++) {
+		flashc_memcpy((void *)&f.rhythm_state.patterns[p], &a, sizeof(a), true);
+	}
+	flashc_memset8((void*)&(f.rhythm_state.preset), 0, 1, true);
+}
+
+// Load preset from NVRAM
+void init_rhythm(void) {
+	arc_preset = f.rhythm_state.preset;
+	memcpy(&a, &f.rhythm_state.patterns[arc_preset], sizeof(a));
+}
+
+// Resume mode - set up runtime state
+void resume_rhythm(void) {
+	uint8_t i;
+
+	// Load current preset from flash
+	init_rhythm();
+
+	edit_mode = 0;
+
+	// Calculate clock period from loaded tempo
+	a.clock_period = (60000 / a.tempo) / 4;  // Convert BPM to ms per 16th note
+
+	// Set the clock period
+	clock_set(a.clock_period);
+
+	// Initialize step positions
+	for (i = 0; i < 4; i++) {
+		step_position[i] = 0;
+		trigger_state[i] = false;
+		timer_remove(&gate_timer[i]);
+	}
+
+	// Generate initial euclidean patterns for all tracks
+	for (i = 0; i < 4; i++) {
+		generate_euclidean_pattern(i);
+	}
+
+	// Set refresh function
+	arc_refresh = &refresh_rhythm;
+
+	// Detect external clock (following Levels pattern)
+	ext_clock = !gpio_get_pin_value(B10);
+
+	monomeFrameDirty++;
+}
+
+// Clock handler - advances patterns and fires triggers
+void clock_rhythm(uint8_t phase) {
+	if (!phase) return;  // Only trigger on rising edge
+
+	// Skip if external clock is active (clock advances via TR input instead)
+	if (ext_clock) return;
+
+	uint8_t i;
+
+	for (i = 0; i < 4; i++) {
+		if (a.tracks[i].mute) continue;
+
+		// Check if this step has a hit in the euclidean pattern
+		if (get_euclidean_step(i, step_position[i])) {
+			// Set CV to pitch
+			set_cv_note(i, a.tracks[i].pitch + (a.tracks[i].octave * 12), 0);
+
+			// Fire trigger
+			set_tr(TR1 + i);
+			trigger_state[i] = true;
+
+			// Start gate timer
+			timer_remove(&gate_timer[i]);
+			switch(i) {
+				case 0: timer_add(&gate_timer[0], a.tracks[0].gate_length, &rhythm_gate_off_0, NULL); break;
+				case 1: timer_add(&gate_timer[1], a.tracks[1].gate_length, &rhythm_gate_off_1, NULL); break;
+				case 2: timer_add(&gate_timer[2], a.tracks[2].gate_length, &rhythm_gate_off_2, NULL); break;
+				case 3: timer_add(&gate_timer[3], a.tracks[3].gate_length, &rhythm_gate_off_3, NULL); break;
+			}
+		}
+
+		// Advance step position
+		step_position[i] = (step_position[i] + 1) % a.tracks[i].division;
+	}
+
+	monomeFrameDirty++;
+}
+
+// Encoder handler - controls parameters based on mode
+void handler_RhythmEnc(s32 data) {
+	uint8_t n;
+	int8_t delta;
+	monome_ring_enc_parse_event_data(data, &n, &delta);
+
+	if (n >= 4) return;  // Only 4 encoders
+
+	int16_t temp;
+
+	switch(edit_mode) {
+	case 0:  // PLAY mode - control FILL
+		temp = (int16_t)a.tracks[n].fill + delta;
+		if (temp < 0) temp = 0;
+		if (temp > 32) temp = 32;
+		if (temp > a.tracks[n].division) temp = a.tracks[n].division;
+		a.tracks[n].fill = temp;
+		generate_euclidean_pattern(n);
+		flashc_memcpy((void *)&f.rhythm_state.patterns[arc_preset].tracks[n], &a.tracks[n], sizeof(rhythm_track_t), true);
+		break;
+
+	case 1:  // EDIT mode A - DIVISION
+		temp = (int16_t)a.tracks[n].division + delta;
+		if (temp < 1) temp = 1;
+		if (temp > 32) temp = 32;
+		a.tracks[n].division = temp;
+		// Ensure fill doesn't exceed division
+		if (a.tracks[n].fill > a.tracks[n].division) {
+			a.tracks[n].fill = a.tracks[n].division;
+		}
+		generate_euclidean_pattern(n);
+		flashc_memcpy((void *)&f.rhythm_state.patterns[arc_preset].tracks[n], &a.tracks[n], sizeof(rhythm_track_t), true);
+		break;
+
+	case 2:  // EDIT mode A (hold key 2) - ROTATION
+		temp = (int16_t)a.tracks[n].rotation + delta;
+		if (temp < -32) temp = -32;
+		if (temp > 32) temp = 32;
+		a.tracks[n].rotation = temp;
+		generate_euclidean_pattern(n);
+		flashc_memcpy((void *)&f.rhythm_state.patterns[arc_preset].tracks[n], &a.tracks[n], sizeof(rhythm_track_t), true);
+		break;
+
+	case 3:  // EDIT mode B - PITCH
+		temp = (int16_t)a.tracks[n].pitch + delta;
+		if (temp < 0) temp = 0;
+		if (temp > 127) temp = 127;
+		a.tracks[n].pitch = temp;
+		flashc_memcpy((void *)&f.rhythm_state.patterns[arc_preset].tracks[n], &a.tracks[n], sizeof(rhythm_track_t), true);
+		break;
+
+	case 4:  // EDIT mode B (hold key 2) - GATE LENGTH
+		temp = (int16_t)a.tracks[n].gate_length + delta;
+		if (temp < 1) temp = 1;
+		if (temp > 255) temp = 255;
+		a.tracks[n].gate_length = temp;
+		flashc_memcpy((void *)&f.rhythm_state.patterns[arc_preset].tracks[n], &a.tracks[n], sizeof(rhythm_track_t), true);
+		break;
+
+	case 5:  // EDIT mode C - SCALE
+		temp = (int16_t)a.tracks[n].scale + delta;
+		if (temp < 0) temp = 0;
+		if (temp > 7) temp = 7;
+		a.tracks[n].scale = temp;
+		flashc_memcpy((void *)&f.rhythm_state.patterns[arc_preset].tracks[n], &a.tracks[n], sizeof(rhythm_track_t), true);
+		break;
+
+	case 6:  // EDIT mode C (hold key 2) - OCTAVE
+		temp = (int16_t)a.tracks[n].octave + delta;
+		if (temp < 0) temp = 0;
+		if (temp > 5) temp = 5;
+		a.tracks[n].octave = temp;
+		flashc_memcpy((void *)&f.rhythm_state.patterns[arc_preset].tracks[n], &a.tracks[n], sizeof(rhythm_track_t), true);
+		break;
+
+	case 7:  // CONFIG mode
+		switch(config_param) {
+		case 0:  // TEMPO (encoder 1 only)
+			if (n == 0) {
+				temp = (int16_t)a.tempo + delta;
+				if (temp < 40) temp = 40;
+				if (temp > 300) temp = 300;
+				a.tempo = temp;
+				// Update clock period
+				a.clock_period = (60000 / a.tempo) / 4;  // Convert BPM to ms per 16th note
+				clock_set(a.clock_period);
+				flashc_memcpy((void *)&f.rhythm_state.patterns[arc_preset], &a, sizeof(rhythm_pattern_t), true);
+			}
+			break;
+
+		case 1:  // CLOCK DIVISION (encoder 2 only)
+			if (n == 1) {
+				// Cycle through: 1, 2, 4, 8, 16, 32
+				if (delta > 0) {
+					if (a.clock_div < 32) a.clock_div *= 2;
+				} else {
+					if (a.clock_div > 1) a.clock_div /= 2;
+				}
+				flashc_memcpy((void *)&f.rhythm_state.patterns[arc_preset], &a, sizeof(rhythm_pattern_t), true);
+			}
+			break;
+
+		case 2:  // SYNC MODE (encoder 3 only)
+			if (n == 2) {
+				a.sync_mode = !a.sync_mode;  // Toggle on any turn
+				flashc_memcpy((void *)&f.rhythm_state.patterns[arc_preset], &a, sizeof(rhythm_pattern_t), true);
+			}
+			break;
+
+		case 3:  // MUTES (encoders 1-4)
+			if (n < 4) {
+				a.tracks[n].mute = !a.tracks[n].mute;  // Toggle mute
+				flashc_memcpy((void *)&f.rhythm_state.patterns[arc_preset].tracks[n], &a.tracks[n], sizeof(rhythm_track_t), true);
+			}
+			break;
+		}
+		break;
+	}
+
+	monomeFrameDirty++;
+}
+
+// Key handler - panel buttons
+void handler_RhythmKey(s32 data) {
+	uint8_t i;
+
+	switch(data) {
+	// Key 1 UP
+	case 0:
+		if(key_count_arc[0]) {
+			key_count_arc[0] = 0;
+			// SHORT PRESS - Manual step advance
+			for (i = 0; i < 4; i++) {
+				if (a.tracks[i].mute) continue;
+
+				// Check if this step has a hit
+				if (get_euclidean_step(i, step_position[i])) {
+					// Output CV and trigger
+					set_cv_note(i, a.tracks[i].pitch + (a.tracks[i].octave * 12), 0);
+					set_tr(TR1 + i);
+					trigger_state[i] = true;
+
+					// Start gate timer
+					timer_remove(&gate_timer[i]);
+					switch(i) {
+						case 0: timer_add(&gate_timer[0], a.tracks[0].gate_length, &rhythm_gate_off_0, NULL); break;
+						case 1: timer_add(&gate_timer[1], a.tracks[1].gate_length, &rhythm_gate_off_1, NULL); break;
+						case 2: timer_add(&gate_timer[2], a.tracks[2].gate_length, &rhythm_gate_off_2, NULL); break;
+						case 3: timer_add(&gate_timer[3], a.tracks[3].gate_length, &rhythm_gate_off_3, NULL); break;
+					}
+				}
+
+				// Advance step position
+				step_position[i] = (step_position[i] + 1) % a.tracks[i].division;
+			}
+			monomeFrameDirty++;
+		}
+		else {
+			// LONG PRESS was released - do nothing (mode already changed on key down)
+		}
+		break;
+
+	// Key 1 DOWN
+	case 1:
+		key_count_arc[0] = KEY_HOLD_TIME;
+		break;
+
+	// Key 2 UP
+	case 2:
+		if(key_count_arc[1]) {
+			key_count_arc[1] = 0;
+			// SHORT PRESS
+			if (edit_mode == 7) {
+				// In config mode: toggle between config parameters
+				config_param = (config_param + 1) % 4;
+				monomeFrameDirty++;
+			} else {
+				// Reset all patterns to step 0
+				for (i = 0; i < 4; i++) {
+					step_position[i] = 0;
+				}
+				monomeFrameDirty++;
+			}
+		}
+		else {
+			// LONG PRESS was released - do nothing
+		}
+		break;
+
+	// Key 2 DOWN
+	case 3:
+		key_count_arc[1] = KEY_HOLD_TIME;
+		break;
+
+	default:
+		break;
+	}
+}
+
+// Long press key handler
+static void key_long_rhythm(uint8_t key) {
+	if(key == 0) {
+		// Key 1 long press: Cycle edit modes
+		// Modes: 0=FILL, 1=DIVISION, 2=ROTATION, 3=PITCH, 4=GATE, 5=SCALE, 6=OCTAVE, 7=CONFIG
+		edit_mode = (edit_mode + 1) % 8;
+		if (edit_mode == 7) {
+			config_param = 0;  // Reset to first config parameter
+		}
+		monomeFrameDirty++;
+	}
+	else if(key == 1) {
+		// Key 2 long press: Cycle presets
+		arc_preset = (arc_preset + 1) % ARC_NUM_PRESETS;
+		flashc_memset8((void*)&(f.rhythm_state.preset), arc_preset, 1, true);
+
+		// Load the new preset
+		memcpy(&a, &f.rhythm_state.patterns[arc_preset], sizeof(a));
+
+		// Regenerate all patterns
+		for(uint8_t i = 0; i < 4; i++) {
+			generate_euclidean_pattern(i);
+		}
+
+		// Reset step positions
+		for(uint8_t i = 0; i < 4; i++) {
+			step_position[i] = 0;
+		}
+
+		monomeFrameDirty++;
+	}
+}
+
+// Trigger input handlers
+void handler_RhythmTr(s32 data) {
+	// TR input 1: Advance all patterns
+	uint8_t i;
+	for (i = 0; i < 4; i++) {
+		if (get_euclidean_step(i, step_position[i]) && !a.tracks[i].mute) {
+			set_cv_note(i, a.tracks[i].pitch + (a.tracks[i].octave * 12), 0);
+			set_tr(TR1 + i);
+			trigger_state[i] = true;
+			timer_remove(&gate_timer[i]);
+			switch(i) {
+				case 0: timer_add(&gate_timer[0], a.tracks[0].gate_length, &rhythm_gate_off_0, NULL); break;
+				case 1: timer_add(&gate_timer[1], a.tracks[1].gate_length, &rhythm_gate_off_1, NULL); break;
+				case 2: timer_add(&gate_timer[2], a.tracks[2].gate_length, &rhythm_gate_off_2, NULL); break;
+				case 3: timer_add(&gate_timer[3], a.tracks[3].gate_length, &rhythm_gate_off_3, NULL); break;
+			}
+		}
+		step_position[i] = (step_position[i] + 1) % a.tracks[i].division;
+	}
+	monomeFrameDirty++;
+}
+
+void handler_RhythmTrNormal(s32 data) {
+	// TR input 2: Reset all patterns to step 0
+	uint8_t i;
+	for (i = 0; i < 4; i++) {
+		step_position[i] = 0;
+	}
+	monomeFrameDirty++;
+}
+
+// Config mode LED visualization
+static void refresh_rhythm_config(void) {
+	uint8_t i;
+	memset(monomeLedBuffer, 0, MONOME_MAX_LED_BYTES);
+
+	switch(config_param) {
+	case 0:  // TEMPO visualization on ring 1
+		// Show tempo as moving dot (40-300 BPM mapped to 64 LEDs)
+		i = ((a.tempo - 40) * 64) / 260;  // Map 40-300 to 0-64
+		monomeLedBuffer[i] = 15;
+		monomeLedBuffer[(i + 1) % 64] = 8;
+		monomeLedBuffer[(i + 63) % 64] = 8;
+		break;
+
+	case 1:  // CLOCK DIVISION on ring 2
+		// Show as segments: 1=full ring, 2=half, 4=quarter, etc.
+		for (i = 0; i < 64; i++) {
+			if ((i % (64 / a.clock_div)) == 0) {
+				monomeLedBuffer[64 + i] = 15;
+			} else {
+				monomeLedBuffer[64 + i] = 3;
+			}
+		}
+		break;
+
+	case 2:  // SYNC MODE on ring 3
+		// Solid ring if synced, dotted if free
+		for (i = 0; i < 64; i++) {
+			if (a.sync_mode) {
+				monomeLedBuffer[128 + i] = 10;  // Solid
+			} else {
+				monomeLedBuffer[128 + i] = (i % 4 == 0) ? 8 : 2;  // Dotted
+			}
+		}
+		break;
+
+	case 3:  // MUTES on rings 1-4
+		// Show mute state: bright=playing, dim=muted
+		for (i = 0; i < 4; i++) {
+			uint8_t brightness = a.tracks[i].mute ? 2 : 12;
+			for (uint8_t j = 0; j < 64; j++) {
+				monomeLedBuffer[i * 64 + j] = brightness;
+			}
+		}
+		break;
+	}
+}
+
+// Refresh Arc LED rings
+void refresh_rhythm(void) {
+	uint8_t i, s;
+
+	// Use config visualization if in config mode
+	if (edit_mode == 7) {
+		refresh_rhythm_config();
+		return;
+	}
+
+	memset(monomeLedBuffer, 0, MONOME_MAX_LED_BYTES);
+
+	for (i = 0; i < 4; i++) {
+		// Draw euclidean pattern on each ring
+		uint8_t div = a.tracks[i].division;
+		if (div == 0) continue;
+
+		// Scale pattern to 64 LEDs
+		for (s = 0; s < div; s++) {
+			uint8_t led_pos = (s * 64) / div;
+			uint8_t brightness;
+
+			if (s == step_position[i]) {
+				// Current step - brightest
+				brightness = 15;
+			} else if (euclidean_patterns[i][s]) {
+				// Hit step
+				brightness = 8;
+			} else {
+				// Empty step
+				brightness = 2;
+			}
+
+			monomeLedBuffer[i * 64 + led_pos] = brightness;
+		}
+	}
+}
+
+// Arc refresh handler
+void handler_RhythmRefresh(s32 data) {
+	if (monomeFrameDirty) {
+		refresh_rhythm();
+		(*monome_refresh)();
+	}
+}
+
+// I2C Teletype handler
+void ii_rhythm(uint8_t *d, uint8_t l) {
+	// TODO: Implement I2C commands for Teletype integration
+	// Commands: preset, fill, division, rotation, pitch, gate, mute, reset
+}
 
 
 ////////////////////////////////////////////////////////////////////////////////

@@ -22,6 +22,7 @@ const char* connected_t_options[] = {
 const char* ansible_mode_options[] = {
 	"mArcLevels",
 	"mArcCycles",
+	"mArcRhythm",
 	"mGridKria",
 	"mGridMP",
 	"mGridES",
