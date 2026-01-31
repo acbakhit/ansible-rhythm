@@ -140,11 +140,15 @@ static inline void arc_leave_preset(void) {
 		arc_refresh = &refresh_levels;
 		break;
 	case mArcCycles:
-
 		app_event_handlers[kEventMonomeRingEnc] = &handler_CyclesEnc;
 		app_event_handlers[kEventKey] = &handler_CyclesKey;
 		mode = 0;
 		arc_refresh = &refresh_cycles;
+		break;
+	case mArcRhythm:
+		app_event_handlers[kEventMonomeRingEnc] = &handler_RhythmEnc;
+		app_event_handlers[kEventKey] = &handler_RhythmKey;
+		arc_refresh = &refresh_rhythm;
 		break;
 	default:
 		break;
@@ -175,10 +179,18 @@ void handler_ArcFrontShort(s32 data) {
 }
 
 void handler_ArcFrontLong(s32 data) {
-	if(ansible_mode == mArcLevels)
+	switch(ansible_mode) {
+	case mArcLevels:
 		set_mode(mArcCycles);
-	else
+		break;
+	case mArcCycles:
+		set_mode(mArcRhythm);
+		break;
+	case mArcRhythm:
+	default:
 		set_mode(mArcLevels);
+		break;
+	}
 }
 
 void ii_arc(uint8_t* d, uint8_t len) {
@@ -2088,7 +2100,6 @@ static void generate_euclidean_pattern(uint8_t track) {
 			}
 		}
 
-		uint8_t temp_divisor = divisor;
 		divisor = fill - count;
 		fill = count;
 
