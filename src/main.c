@@ -198,6 +198,7 @@ void set_mode(ansible_mode_t m) {
 		break;
 	case mArcLevels:
 	case mArcCycles:
+	case mArcRhythm:
 		set_mode_arc();
 		break;
 	case mMidiStandard:
