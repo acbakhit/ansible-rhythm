@@ -2071,6 +2071,11 @@ static void generate_euclidean_pattern(uint8_t track) {
 		return;
 	}
 
+	// Sanity check - shouldn't happen, but guard against it
+	if (fill > 32 || division > 32) {
+		return;
+	}
+
 	// Bjorklund's algorithm - distribute 'fill' hits across 'division' steps
 	// Using simplified bucket distribution method
 	uint8_t bucket[32];
@@ -2093,6 +2098,7 @@ static void generate_euclidean_pattern(uint8_t track) {
 	while (divisor > 1) {
 		count = 0;
 		for (uint8_t i = 0; i < divisor; i++) {
+			if (fill + i >= 32) break;  // Bounds check
 			bucket[i] += bucket[fill + i];
 			remainder[i] += remainder[fill + i];
 			if (remainder[fill + i] > 0 || bucket[fill + i] > 0) {
@@ -2100,10 +2106,10 @@ static void generate_euclidean_pattern(uint8_t track) {
 			}
 		}
 
+		// Prevent unsigned underflow: if count >= fill, we're done
+		if (count >= fill) break;
 		divisor = fill - count;
 		fill = count;
-
-		if (divisor <= 0) break;
 	}
 
 	// Build pattern from buckets
