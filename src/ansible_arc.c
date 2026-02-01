@@ -2194,6 +2194,11 @@ void resume_rhythm(void) {
 		a.tempo = 120;
 	}
 
+	// Validate clock_div - must be valid (1, 2, 4, 8, 16, or 32)
+	if (a.clock_div == 0 || a.clock_div > 32) {
+		a.clock_div = 1;
+	}
+
 	edit_mode = 0;
 
 	// Calculate clock period from loaded tempo (now safe - tempo validated above)
