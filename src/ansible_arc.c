@@ -2165,6 +2165,10 @@ void default_rhythm(void) {
 // Load preset from NVRAM
 void init_rhythm(void) {
 	arc_preset = f.rhythm_state.preset;
+	// Validate preset index before array access
+	if (arc_preset >= ARC_NUM_PRESETS) {
+		arc_preset = 0;
+	}
 	memcpy(&a, &f.rhythm_state.patterns[arc_preset], sizeof(a));
 }
 
@@ -2186,6 +2190,22 @@ void resume_rhythm(void) {
 		}
 		if (a.tracks[i].gate_length < 1) {
 			a.tracks[i].gate_length = 50;
+		}
+		// Validate pitch (0-127)
+		if (a.tracks[i].pitch > 127) {
+			a.tracks[i].pitch = 60;
+		}
+		// Validate octave (0-5) - CRITICAL for tuning_table bounds
+		if (a.tracks[i].octave > 5) {
+			a.tracks[i].octave = 2;
+		}
+		// Validate rotation (-32 to +32)
+		if (a.tracks[i].rotation < -32 || a.tracks[i].rotation > 32) {
+			a.tracks[i].rotation = 0;
+		}
+		// Validate scale (0-7)
+		if (a.tracks[i].scale > 7) {
+			a.tracks[i].scale = 0;
 		}
 	}
 
@@ -2242,8 +2262,12 @@ void clock_rhythm(uint8_t phase) {
 
 		// Check if this step has a hit in the euclidean pattern
 		if (get_euclidean_step(i, step_position[i])) {
-			// Set CV to pitch
-			set_cv_note(i, a.tracks[i].pitch + (a.tracks[i].octave * 12), 0);
+			// Set CV to pitch (clip note to tuning_table bounds)
+			{
+				uint16_t note = a.tracks[i].pitch + (a.tracks[i].octave * 12);
+				if (note > 119) note = 119;
+				set_cv_note(i, note, 0);
+			}
 
 			// Fire trigger
 			set_tr(TR1 + i);
@@ -2404,8 +2428,12 @@ void handler_RhythmKey(s32 data) {
 
 				// Check if this step has a hit
 				if (get_euclidean_step(i, step_position[i])) {
-					// Output CV and trigger
-					set_cv_note(i, a.tracks[i].pitch + (a.tracks[i].octave * 12), 0);
+					// Output CV and trigger (clip note to tuning_table bounds)
+					{
+						uint16_t note = a.tracks[i].pitch + (a.tracks[i].octave * 12);
+						if (note > 119) note = 119;
+						set_cv_note(i, note, 0);
+					}
 					set_tr(TR1 + i);
 					trigger_state[i] = true;
 
@@ -2486,6 +2514,25 @@ static void key_long_rhythm(uint8_t key) {
 		// Load the new preset
 		memcpy(&a, &f.rhythm_state.patterns[arc_preset], sizeof(a));
 
+		// Validate loaded preset data
+		if (a.clock_div == 0 || a.clock_div > 32) {
+			a.clock_div = 1;
+		}
+		if (a.tempo < 20 || a.tempo > 255) {
+			a.tempo = 120;
+		}
+		for (uint8_t j = 0; j < 4; j++) {
+			if (a.tracks[j].division < 1 || a.tracks[j].division > 32) {
+				a.tracks[j].division = 16;
+			}
+			if (a.tracks[j].octave > 5) {
+				a.tracks[j].octave = 2;
+			}
+			if (a.tracks[j].pitch > 127) {
+				a.tracks[j].pitch = 60;
+			}
+		}
+
 		// Regenerate all patterns
 		for(uint8_t i = 0; i < 4; i++) {
 			generate_euclidean_pattern(i);
@@ -2509,7 +2556,12 @@ void handler_RhythmTr(s32 data) {
 	case 1:  // TR1 rising edge - advance all patterns (external clock)
 		for (i = 0; i < 4; i++) {
 			if (get_euclidean_step(i, step_position[i]) && !a.tracks[i].mute) {
-				set_cv_note(i, a.tracks[i].pitch + (a.tracks[i].octave * 12), 0);
+				// Clip note to tuning_table bounds
+				{
+					uint16_t note = a.tracks[i].pitch + (a.tracks[i].octave * 12);
+					if (note > 119) note = 119;
+					set_cv_note(i, note, 0);
+				}
 				set_tr(TR1 + i);
 				trigger_state[i] = true;
 				timer_remove(&gate_timer[i]);
@@ -2569,12 +2621,16 @@ static void refresh_rhythm_config(void) {
 		break;
 
 	case 1:  // CLOCK DIVISION on ring 2
-		// Show as segments: 1=full ring, 2=half, 4=quarter, etc.
-		for (i = 0; i < 64; i++) {
-			if ((i % (64 / a.clock_div)) == 0) {
-				monomeLedBuffer[64 + i] = 15;
-			} else {
-				monomeLedBuffer[64 + i] = 3;
+		{
+			uint8_t div = a.clock_div;
+			if (div == 0) div = 1;  // Guard against division by zero
+			// Show as segments: 1=full ring, 2=half, 4=quarter, etc.
+			for (i = 0; i < 64; i++) {
+				if ((i % (64 / div)) == 0) {
+					monomeLedBuffer[64 + i] = 15;
+				} else {
+					monomeLedBuffer[64 + i] = 3;
+				}
 			}
 		}
 		break;
