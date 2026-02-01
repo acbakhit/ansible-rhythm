@@ -2023,7 +2023,7 @@ static uint8_t edit_mode;       // 0=play, 1=div, 2=rot, 3=pitch, 4=gate, 5=scal
 static uint8_t config_param;    // Which config param (0=tempo, 1=clock_div, 2=sync, 3=mutes)
 static bool euclidean_patterns[4][32];
 static uint8_t arc_preset = 0;
-static bool ext_clock;  // External clock detected
+// ext_clock is declared at file scope (line 246) and shared across modes
 
 // Gate timer callbacks
 static void rhythm_gate_off_0(void* o) {
@@ -2475,32 +2475,53 @@ static void key_long_rhythm(uint8_t key) {
 }
 
 // Trigger input handlers
+// data values: 0=TR1 falling, 1=TR1 rising, 2=TR2 falling, 3=TR2 rising
 void handler_RhythmTr(s32 data) {
-	// TR input 1: Advance all patterns
 	uint8_t i;
-	for (i = 0; i < 4; i++) {
-		if (get_euclidean_step(i, step_position[i]) && !a.tracks[i].mute) {
-			set_cv_note(i, a.tracks[i].pitch + (a.tracks[i].octave * 12), 0);
-			set_tr(TR1 + i);
-			trigger_state[i] = true;
-			timer_remove(&gate_timer[i]);
-			switch(i) {
-				case 0: timer_add(&gate_timer[0], a.tracks[0].gate_length, &rhythm_gate_off_0, NULL); break;
-				case 1: timer_add(&gate_timer[1], a.tracks[1].gate_length, &rhythm_gate_off_1, NULL); break;
-				case 2: timer_add(&gate_timer[2], a.tracks[2].gate_length, &rhythm_gate_off_2, NULL); break;
-				case 3: timer_add(&gate_timer[3], a.tracks[3].gate_length, &rhythm_gate_off_3, NULL); break;
+
+	switch(data) {
+	case 1:  // TR1 rising edge - advance all patterns (external clock)
+		for (i = 0; i < 4; i++) {
+			if (get_euclidean_step(i, step_position[i]) && !a.tracks[i].mute) {
+				set_cv_note(i, a.tracks[i].pitch + (a.tracks[i].octave * 12), 0);
+				set_tr(TR1 + i);
+				trigger_state[i] = true;
+				timer_remove(&gate_timer[i]);
+				switch(i) {
+					case 0: timer_add(&gate_timer[0], a.tracks[0].gate_length, &rhythm_gate_off_0, NULL); break;
+					case 1: timer_add(&gate_timer[1], a.tracks[1].gate_length, &rhythm_gate_off_1, NULL); break;
+					case 2: timer_add(&gate_timer[2], a.tracks[2].gate_length, &rhythm_gate_off_2, NULL); break;
+					case 3: timer_add(&gate_timer[3], a.tracks[3].gate_length, &rhythm_gate_off_3, NULL); break;
+				}
 			}
+			step_position[i] = (step_position[i] + 1) % a.tracks[i].division;
 		}
-		step_position[i] = (step_position[i] + 1) % a.tracks[i].division;
+		monomeFrameDirty++;
+		break;
+
+	case 3:  // TR2 rising edge - reset all patterns to step 0
+		for (i = 0; i < 4; i++) {
+			step_position[i] = 0;
+		}
+		monomeFrameDirty++;
+		break;
+
+	default:
+		break;
 	}
-	monomeFrameDirty++;
 }
 
 void handler_RhythmTrNormal(s32 data) {
-	// TR input 2: Reset all patterns to step 0
-	uint8_t i;
-	for (i = 0; i < 4; i++) {
-		step_position[i] = 0;
+	if(data) {
+		ext_clock = true;
+		// Reset patterns to step 0 only on connect (sync to external clock)
+		uint8_t i;
+		for (i = 0; i < 4; i++) {
+			step_position[i] = 0;
+		}
+	}
+	else {
+		ext_clock = false;
 	}
 	monomeFrameDirty++;
 }
