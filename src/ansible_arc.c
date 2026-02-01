@@ -2172,8 +2172,29 @@ void init_rhythm(void) {
 void resume_rhythm(void) {
 	uint8_t i;
 
+	// Check for uninitialized NVRAM (division=0 or >32 indicates garbage/uninitialized)
+	// This catches first-time entry after flashing when NVRAM contains zeros or 0xFF
+	if (f.rhythm_state.patterns[0].tracks[0].division == 0 ||
+	    f.rhythm_state.patterns[0].tracks[0].division > 32) {
+		default_rhythm();
+	}
+
 	// Load current preset from flash
 	init_rhythm();
+
+	// Validate loaded data - fix any corrupted/uninitialized values
+	// This acts as a safety net for partially corrupted NVRAM
+	for (i = 0; i < 4; i++) {
+		if (a.tracks[i].division < 1 || a.tracks[i].division > 32) {
+			a.tracks[i].division = 16;
+		}
+		if (a.tracks[i].fill > a.tracks[i].division) {
+			a.tracks[i].fill = a.tracks[i].division;
+		}
+		if (a.tracks[i].gate_length < 1) {
+			a.tracks[i].gate_length = 50;
+		}
+	}
 
 	edit_mode = 0;
 
@@ -2235,8 +2256,9 @@ void clock_rhythm(uint8_t phase) {
 			}
 		}
 
-		// Advance step position
-		step_position[i] = (step_position[i] + 1) % a.tracks[i].division;
+		// Advance step position (guard against division by zero)
+		if (a.tracks[i].division > 0)
+			step_position[i] = (step_position[i] + 1) % a.tracks[i].division;
 	}
 
 	monomeFrameDirty++;
@@ -2394,8 +2416,9 @@ void handler_RhythmKey(s32 data) {
 					}
 				}
 
-				// Advance step position
-				step_position[i] = (step_position[i] + 1) % a.tracks[i].division;
+				// Advance step position (guard against division by zero)
+				if (a.tracks[i].division > 0)
+					step_position[i] = (step_position[i] + 1) % a.tracks[i].division;
 			}
 			monomeFrameDirty++;
 		}
@@ -2494,7 +2517,9 @@ void handler_RhythmTr(s32 data) {
 					case 3: timer_add(&gate_timer[3], a.tracks[3].gate_length, &rhythm_gate_off_3, NULL); break;
 				}
 			}
-			step_position[i] = (step_position[i] + 1) % a.tracks[i].division;
+			// Advance step position (guard against division by zero)
+			if (a.tracks[i].division > 0)
+				step_position[i] = (step_position[i] + 1) % a.tracks[i].division;
 		}
 		monomeFrameDirty++;
 		break;
