@@ -2172,18 +2172,11 @@ void init_rhythm(void) {
 void resume_rhythm(void) {
 	uint8_t i;
 
-	// Check for uninitialized NVRAM (division=0 or >32 indicates garbage/uninitialized)
-	// This catches first-time entry after flashing when NVRAM contains zeros or 0xFF
-	if (f.rhythm_state.patterns[0].tracks[0].division == 0 ||
-	    f.rhythm_state.patterns[0].tracks[0].division > 32) {
-		default_rhythm();
-	}
-
 	// Load current preset from flash
 	init_rhythm();
 
-	// Validate loaded data - fix any corrupted/uninitialized values
-	// This acts as a safety net for partially corrupted NVRAM
+	// Validate loaded data BEFORE using it - fix corrupted/uninitialized values
+	// This MUST happen before tempo calculation to prevent division by zero
 	for (i = 0; i < 4; i++) {
 		if (a.tracks[i].division < 1 || a.tracks[i].division > 32) {
 			a.tracks[i].division = 16;
@@ -2196,9 +2189,14 @@ void resume_rhythm(void) {
 		}
 	}
 
+	// Validate tempo - CRITICAL: must happen before tempo calculation
+	if (a.tempo < 20 || a.tempo > 255) {
+		a.tempo = 120;
+	}
+
 	edit_mode = 0;
 
-	// Calculate clock period from loaded tempo
+	// Calculate clock period from loaded tempo (now safe - tempo validated above)
 	a.clock_period = (60000 / a.tempo) / 4;  // Convert BPM to ms per 16th note
 
 	// Set the clock period
