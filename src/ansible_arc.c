@@ -2058,6 +2058,24 @@ static void rhythm_gate_off_3(void* o) {
 	trigger_state[3] = false;
 }
 
+// Update CV output to reflect pattern density (fill/division ratio)
+static void update_cv_density(uint8_t track) {
+	if (track >= 4) return;
+
+	uint8_t fill = tracks[track].fill;
+	uint8_t division = tracks[track].division;
+
+	uint16_t cv_value;
+	if (division == 0) {
+		cv_value = 0;
+	} else {
+		// (fill / division) * DAC_10V
+		cv_value = (uint16_t)(((uint32_t)fill * DAC_10V) / division);
+	}
+
+	dac_set_value(track, cv_value);
+}
+
 // Euclidean rhythm generator - Bjorklund's algorithm
 static void generate_euclidean_pattern(uint8_t track) {
 	uint8_t fill = tracks[track].fill;
@@ -2179,12 +2197,21 @@ void resume_rhythm(void) {
 	// No internal clock - external clock only
 	clock = &clock_null;
 
+	// Reset encoder accumulators
+	enc_count[0] = 0;
+	enc_count[1] = 0;
+	enc_count[2] = 0;
+	enc_count[3] = 0;
+
 	// Initialize step positions
 	for (i = 0; i < 4; i++) {
 		step_position[i] = 0;
 		trigger_state[i] = false;
 		timer_remove(&gate_timer[i]);
 	}
+
+	// Clear ALL patterns before generating
+	memset(euclidean_patterns, 0, sizeof(euclidean_patterns));
 
 	// Generate initial euclidean patterns for all tracks
 	for (i = 0; i < 4; i++) {
@@ -2194,7 +2221,15 @@ void resume_rhythm(void) {
 	// Set refresh function
 	arc_refresh = &refresh_rhythm;
 
+	// Set initial CV density for all tracks
+	for (i = 0; i < 4; i++) {
+		update_cv_density(i);
+	}
+
 	monomeFrameDirty++;
+
+	// Force immediate display refresh
+	refresh_rhythm();
 }
 
 // Clock handler - not used in simplified mode (external clock only)
@@ -2208,24 +2243,37 @@ void clock_rhythm(uint8_t phase) {
 void handler_RhythmEnc(s32 data) {
 	uint8_t n;
 	int8_t delta;
+	int16_t i;
+
 	monome_ring_enc_parse_event_data(data, &n, &delta);
 
 	if (n >= 4) return;  // Only 4 encoders
+
+	// Accumulate encoder movement (same pattern as Levels/Cycles)
+	enc_count[n] += delta;
+	i = enc_count[n] >> 4;       // Extract when accumulated >= 16
+	enc_count[n] -= i << 4;      // Remove extracted amount
+
+	if (i == 0) {
+		monomeFrameDirty++;
+		return;  // Not enough accumulated yet
+	}
 
 	int16_t temp;
 
 	switch(edit_mode) {
 	case 0:  // FILL mode
-		temp = (int16_t)tracks[n].fill + delta;
+		temp = (int16_t)tracks[n].fill + i;
 		if (temp < 0) temp = 0;
 		if (temp > 32) temp = 32;
 		if (temp > tracks[n].division) temp = tracks[n].division;
 		tracks[n].fill = temp;
 		generate_euclidean_pattern(n);
+		update_cv_density(n);
 		break;
 
 	case 1:  // DIVISION mode
-		temp = (int16_t)tracks[n].division + delta;
+		temp = (int16_t)tracks[n].division + i;
 		if (temp < 1) temp = 1;
 		if (temp > 32) temp = 32;
 		tracks[n].division = temp;
@@ -2238,10 +2286,11 @@ void handler_RhythmEnc(s32 data) {
 			step_position[n] = 0;
 		}
 		generate_euclidean_pattern(n);
+		update_cv_density(n);
 		break;
 
 	case 2:  // ROTATION mode
-		temp = (int16_t)tracks[n].rotation + delta;
+		temp = (int16_t)tracks[n].rotation + i;
 		if (temp < -16) temp = -16;
 		if (temp > 16) temp = 16;
 		tracks[n].rotation = temp;
@@ -2268,8 +2317,7 @@ void handler_RhythmKey(s32 data) {
 			for (i = 0; i < 4; i++) {
 				// Check if this step has a hit
 				if (get_euclidean_step(i, step_position[i])) {
-					// Output CV (fixed middle C) and trigger
-					set_cv_note(i, SIMPLE_PITCH, 0);
+					// Fire trigger (CV is set continuously by update_cv_density)
 					set_tr(TR1 + i);
 					trigger_state[i] = true;
 
@@ -2323,6 +2371,11 @@ static void key_long_rhythm(uint8_t key) {
 	if(key == 0) {
 		// Key 1 long press: Cycle edit modes (0=FILL, 1=DIV, 2=ROT)
 		edit_mode = (edit_mode + 1) % 3;
+		// Reset encoder accumulators
+		enc_count[0] = 0;
+		enc_count[1] = 0;
+		enc_count[2] = 0;
+		enc_count[3] = 0;
 		monomeFrameDirty++;
 	}
 	// Key 2 long press: no action in simplified mode (no presets)
@@ -2338,9 +2391,7 @@ void handler_RhythmTr(s32 data) {
 	case 1:  // TR1 rising edge - advance all patterns (external clock)
 		for (i = 0; i < 4; i++) {
 			if (get_euclidean_step(i, step_position[i])) {
-				// Set CV to fixed pitch (middle C)
-				set_cv_note(i, SIMPLE_PITCH, 0);
-				// Fire trigger
+				// Fire trigger (CV is set continuously by update_cv_density)
 				set_tr(TR1 + i);
 				trigger_state[i] = true;
 				// Start gate timer (fixed 50ms)
