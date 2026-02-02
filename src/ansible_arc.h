@@ -86,7 +86,10 @@ void handler_CyclesKey(s32 data);
 void handler_CyclesTr(s32 data);
 void handler_CyclesTrNormal(s32 data);
 
-// RHYTHM
+// RHYTHM - Simplified Mode (external clock only, no persistence)
+// Data structures are defined locally in ansible_arc.c
+
+// Keep these structures for flash state compatibility (even if unused in simplified mode)
 typedef struct {
 	uint8_t fill;           // Number of hits (0-32)
 	uint8_t division;       // Pattern length/steps (1-32)
@@ -111,8 +114,7 @@ typedef struct {
 	rhythm_pattern_t patterns[ARC_NUM_PRESETS];  // 8 storable patterns
 } rhythm_state_t;
 
-extern rhythm_pattern_t a;
-
+// Function declarations
 void default_rhythm(void);
 void init_rhythm(void);
 void resume_rhythm(void);
