@@ -2027,6 +2027,7 @@ static softTimer_t gate_timer[4] = {
 	{ .next = NULL, .prev = NULL }
 };
 static uint8_t edit_mode;       // 0=FILL, 1=DIVISION, 2=ROTATION (simplified - only 3 modes)
+static uint8_t mode_flash_countdown;  // Countdown for mode change LED flash
 static bool euclidean_patterns[4][32];
 
 // Fixed constants for simplified mode
@@ -2251,8 +2252,8 @@ void handler_RhythmEnc(s32 data) {
 
 	// Accumulate encoder movement (same pattern as Levels/Cycles)
 	enc_count[n] += delta;
-	i = enc_count[n] >> 8;       // Extract when accumulated >= 256
-	enc_count[n] -= i << 8;      // Remove extracted amount
+	i = enc_count[n] >> 7;       // Extract when accumulated >= 128
+	enc_count[n] -= i << 7;      // Remove extracted amount
 
 	if (i == 0) {
 		monomeFrameDirty++;
@@ -2391,6 +2392,7 @@ static void key_long_rhythm(uint8_t key) {
 		}
 
 		monomeFrameDirty++;
+		mode_flash_countdown = 25;  // ~250ms flash duration (refresh runs at ~10ms intervals)
 	}
 	// Key 2 long press: no action in simplified mode (no presets)
 }
@@ -2451,6 +2453,12 @@ void handler_RhythmTrNormal(s32 data) {
 
 // Refresh Arc LED rings (simplified - show pattern and current step)
 void refresh_rhythm(void) {
+	// Skip normal redraw during mode flash
+	if (mode_flash_countdown > 0) {
+		mode_flash_countdown--;
+		return;
+	}
+
 	uint8_t i, s;
 
 	memset(monomeLedBuffer, 0, MONOME_MAX_LED_BYTES);
