@@ -2251,8 +2251,8 @@ void handler_RhythmEnc(s32 data) {
 
 	// Accumulate encoder movement (same pattern as Levels/Cycles)
 	enc_count[n] += delta;
-	i = enc_count[n] >> 6;       // Extract when accumulated >= 64
-	enc_count[n] -= i << 6;      // Remove extracted amount
+	i = enc_count[n] >> 8;       // Extract when accumulated >= 256
+	enc_count[n] -= i << 8;      // Remove extracted amount
 
 	if (i == 0) {
 		monomeFrameDirty++;
@@ -2377,13 +2377,16 @@ static void key_long_rhythm(uint8_t key) {
 		enc_count[2] = 0;
 		enc_count[3] = 0;
 
-		// Visual feedback: flash LEDs based on mode
-		// Mode 0 (FILL): flash 1 LED, Mode 1 (DIV): flash 2 LEDs, Mode 2 (ROT): flash 3 LEDs
-		memset(monomeLedBuffer, 0, MONOME_MAX_LED_BYTES);
+		// Visual feedback: flash ALL LEDs, mode indicator dots brightest
+		// Mode 0 (FILL): 1 bright dot, Mode 1 (DIV): 2 bright dots, Mode 2 (ROT): 3 bright dots
+		memset(monomeLedBuffer, 15, MONOME_MAX_LED_BYTES);
 		for (uint8_t ring = 0; ring < 4; ring++) {
-			// Light up (edit_mode + 1) LEDs at top of each ring
-			for (uint8_t j = 0; j <= edit_mode; j++) {
-				monomeLedBuffer[ring * 64 + j] = 15;
+			for (uint8_t j = 0; j < 64; j++) {
+				if (j <= edit_mode) {
+					monomeLedBuffer[ring * 64 + j] = 15;  // Keep bright
+				} else {
+					monomeLedBuffer[ring * 64 + j] = 8;   // Dimmer flash
+				}
 			}
 		}
 
