@@ -2167,33 +2167,80 @@ static bool get_euclidean_step(uint8_t track, uint8_t step) {
 	return euclidean_patterns[track][step % tracks[track].division];
 }
 
-// Initialize with default values (simplified - RAM only, no flash)
+// Initialize with default values and write to flash
 void default_rhythm(void) {
-	uint8_t i;
+	uint8_t i, p;
 
-	// Set sensible defaults for all 4 tracks
+	ii_follower_pause();
+
+	// Initialize all 8 presets with defaults
+	for (p = 0; p < ARC_NUM_PRESETS; p++) {
+		for (i = 0; i < 4; i++) {
+			flashc_memset8((void*)&f.rhythm_state.patterns[p].tracks[i].fill, 4, 1, true);
+			flashc_memset8((void*)&f.rhythm_state.patterns[p].tracks[i].division, 16, 1, true);
+			flashc_memset8((void*)&f.rhythm_state.patterns[p].tracks[i].rotation, 0, 1, true);
+		}
+		// Store edit_mode=0 in unused pitch field
+		flashc_memset8((void*)&f.rhythm_state.patterns[p].tracks[0].pitch, 0, 1, true);
+	}
+	flashc_memset8((void*)&f.rhythm_state.preset, 0, 1, true);
+
+	ii_follower_resume();
+
+	// Also set RAM defaults
 	for (i = 0; i < 4; i++) {
 		tracks[i].fill = 4;        // 4 hits
 		tracks[i].division = 16;   // 16 steps
 		tracks[i].rotation = 0;    // No rotation
 	}
-	// No flash persistence in simplified mode
 }
 
-// Initialize rhythm (simplified - no preset loading, just defaults)
+// Save current pattern to flash
+static void save_rhythm_pattern(void) {
+	uint8_t preset = f.rhythm_state.preset;
+
+	ii_follower_pause();
+
+	// Save track data
+	for (uint8_t i = 0; i < 4; i++) {
+		flashc_memset8((void*)&f.rhythm_state.patterns[preset].tracks[i].fill,
+		               tracks[i].fill, 1, true);
+		flashc_memset8((void*)&f.rhythm_state.patterns[preset].tracks[i].division,
+		               tracks[i].division, 1, true);
+		flashc_memset8((void*)&f.rhythm_state.patterns[preset].tracks[i].rotation,
+		               (uint8_t)tracks[i].rotation, 1, true);
+	}
+
+	// Save edit mode in unused pitch field
+	flashc_memset8((void*)&f.rhythm_state.patterns[preset].tracks[0].pitch,
+	               edit_mode, 1, true);
+
+	ii_follower_resume();
+}
+
+// Initialize rhythm - load from flash
 void init_rhythm(void) {
-	default_rhythm();
+	uint8_t i;
+	uint8_t preset = f.rhythm_state.preset;
+
+	// Load track data from flash
+	for (i = 0; i < 4; i++) {
+		tracks[i].fill = f.rhythm_state.patterns[preset].tracks[i].fill;
+		tracks[i].division = f.rhythm_state.patterns[preset].tracks[i].division;
+		tracks[i].rotation = (int8_t)f.rhythm_state.patterns[preset].tracks[i].rotation;
+	}
+
+	// Load edit_mode from unused pitch field
+	edit_mode = f.rhythm_state.patterns[preset].tracks[0].pitch;
+	if (edit_mode > 2) edit_mode = 0;  // Sanity check
 }
 
 // Resume mode - set up runtime state (simplified - external clock only)
 void resume_rhythm(void) {
 	uint8_t i;
 
-	// Initialize with defaults (no preset loading)
+	// Load pattern and edit_mode from flash
 	init_rhythm();
-
-	// Start in FILL edit mode
-	edit_mode = 0;
 
 	// No internal clock - external clock only
 	clock = &clock_null;
@@ -2300,6 +2347,7 @@ void handler_RhythmEnc(s32 data) {
 	}
 
 	monomeFrameDirty++;
+	save_rhythm_pattern();
 }
 
 // Key handler - panel buttons (simplified)
@@ -2392,7 +2440,8 @@ static void key_long_rhythm(uint8_t key) {
 		}
 
 		monomeFrameDirty++;
-		mode_flash_countdown = 12;  // ~120ms flash duration (refresh runs at ~10ms intervals)
+		mode_flash_countdown = 33;  // ~1 second at 30ms intervals
+		save_rhythm_pattern();
 	}
 	// Key 2 long press: no action in simplified mode (no presets)
 }
@@ -2453,12 +2502,6 @@ void handler_RhythmTrNormal(s32 data) {
 
 // Refresh Arc LED rings (simplified - show pattern and current step)
 void refresh_rhythm(void) {
-	// Skip normal redraw during mode flash
-	if (mode_flash_countdown > 0) {
-		mode_flash_countdown--;
-		return;
-	}
-
 	uint8_t i, s;
 
 	memset(monomeLedBuffer, 0, MONOME_MAX_LED_BYTES);
@@ -2491,9 +2534,37 @@ void refresh_rhythm(void) {
 
 // Arc refresh handler
 void handler_RhythmRefresh(s32 data) {
+	// Handle flash countdown independently - decrements every 30ms
+	if (mode_flash_countdown > 0) {
+		mode_flash_countdown--;
+
+		// Redraw flash pattern
+		for (uint8_t ring = 0; ring < 4; ring++) {
+			for (uint8_t j = 0; j < 64; j++) {
+				if (j <= edit_mode) {
+					monomeLedBuffer[ring * 64 + j] = 15;
+				} else {
+					monomeLedBuffer[ring * 64 + j] = 4;
+				}
+			}
+		}
+
+		// Keep dirty flag set while flashing
+		if (mode_flash_countdown > 0) {
+			monomeFrameDirty = 1;
+		}
+
+		monome_set_quadrant_flag(0);
+		monome_set_quadrant_flag(1);
+		monome_set_quadrant_flag(2);
+		monome_set_quadrant_flag(3);
+		(*monome_refresh)();
+		return;
+	}
+
+	// Normal refresh when not flashing
 	if (monomeFrameDirty) {
 		refresh_rhythm();
-
 		monome_set_quadrant_flag(0);
 		monome_set_quadrant_flag(1);
 		monome_set_quadrant_flag(2);
