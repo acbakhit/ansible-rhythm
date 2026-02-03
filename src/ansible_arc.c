@@ -2549,16 +2549,16 @@ void handler_RhythmRefresh(s32 data) {
 			}
 		}
 
-		// Keep dirty flag set while flashing
-		if (mode_flash_countdown > 0) {
-			monomeFrameDirty = 1;
-		}
-
 		monome_set_quadrant_flag(0);
 		monome_set_quadrant_flag(1);
 		monome_set_quadrant_flag(2);
 		monome_set_quadrant_flag(3);
 		(*monome_refresh)();
+
+		// Keep dirty flag set AFTER refresh clears it
+		if (mode_flash_countdown > 0) {
+			monomeFrameDirty = 1;
+		}
 		return;
 	}
 
