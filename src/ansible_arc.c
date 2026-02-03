@@ -2386,13 +2386,13 @@ static void key_long_rhythm(uint8_t key) {
 				if (j <= edit_mode) {
 					monomeLedBuffer[ring * 64 + j] = 15;  // Keep bright
 				} else {
-					monomeLedBuffer[ring * 64 + j] = 8;   // Dimmer flash
+					monomeLedBuffer[ring * 64 + j] = 4;   // Dimmer flash
 				}
 			}
 		}
 
 		monomeFrameDirty++;
-		mode_flash_countdown = 25;  // ~250ms flash duration (refresh runs at ~10ms intervals)
+		mode_flash_countdown = 12;  // ~120ms flash duration (refresh runs at ~10ms intervals)
 	}
 	// Key 2 long press: no action in simplified mode (no presets)
 }
