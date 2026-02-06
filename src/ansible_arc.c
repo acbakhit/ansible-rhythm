@@ -2299,8 +2299,8 @@ void handler_RhythmEnc(s32 data) {
 
 	// Accumulate encoder movement (same pattern as Levels/Cycles)
 	enc_count[n] += delta;
-	i = enc_count[n] >> 7;       // Extract when accumulated >= 128
-	enc_count[n] -= i << 7;      // Remove extracted amount
+	i = enc_count[n] >> 9;       // Extract when accumulated >= 512 (~half turn)
+	enc_count[n] -= i << 9;      // Remove extracted amount
 
 	if (i == 0) {
 		monomeFrameDirty++;
