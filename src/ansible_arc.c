@@ -2077,7 +2077,7 @@ static void update_cv_density(uint8_t track) {
 	dac_set_value(track, cv_value);
 }
 
-// Euclidean rhythm generator - Bjorklund's algorithm
+// Euclidean rhythm generator
 static void generate_euclidean_pattern(uint8_t track) {
 	uint8_t fill = tracks[track].fill;
 	uint8_t division = tracks[track].division;
@@ -2103,51 +2103,10 @@ static void generate_euclidean_pattern(uint8_t track) {
 		return;
 	}
 
-	// Bjorklund's algorithm - distribute 'fill' hits across 'division' steps
-	// Using simplified bucket distribution method
-	uint8_t bucket[32];
-	uint8_t remainder[32];
-	uint8_t count = 0;
-
-	// Initialize: fill buckets with hits, others empty
+	// Euclidean distribution: place fill hits evenly across division steps
 	for (uint8_t i = 0; i < fill; i++) {
-		bucket[i] = 1;
-		remainder[i] = 0;
-	}
-	for (uint8_t i = fill; i < division; i++) {
-		bucket[i] = 0;
-		remainder[i] = 0;
-	}
-
-	// Distribute
-	uint8_t divisor = division - fill;
-
-	while (divisor > 1) {
-		count = 0;
-		for (uint8_t i = 0; i < divisor; i++) {
-			if (fill + i >= 32) break;  // Bounds check
-			bucket[i] += bucket[fill + i];
-			remainder[i] += remainder[fill + i];
-			if (remainder[fill + i] > 0 || bucket[fill + i] > 0) {
-				count++;
-			}
-		}
-
-		// Prevent unsigned underflow: if count >= fill, we're done
-		if (count >= fill) break;
-		divisor = fill - count;
-		fill = count;
-	}
-
-	// Build pattern from buckets
-	uint8_t step = 0;
-	for (uint8_t i = 0; i < fill; i++) {
-		euclidean_patterns[track][step++] = true;
-		for (uint8_t j = 0; j < bucket[i]; j++) {
-			if (step < division) {
-				euclidean_patterns[track][step++] = false;
-			}
-		}
+		uint8_t pos = (uint8_t)(((uint32_t)i * division) / fill);
+		euclidean_patterns[track][pos] = true;
 	}
 
 	// Apply rotation
