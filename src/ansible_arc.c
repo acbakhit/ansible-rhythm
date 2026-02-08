@@ -2323,6 +2323,10 @@ void handler_RhythmKey(s32 data) {
 			key_count_arc[0] = 0;
 			// SHORT PRESS - Manual step advance
 			for (i = 0; i < 4; i++) {
+				// Advance step position first so LED and trigger are in sync
+				if (tracks[i].division > 0)
+					step_position[i] = (step_position[i] + 1) % tracks[i].division;
+
 				// Check if this step has a hit
 				if (get_euclidean_step(i, step_position[i])) {
 					// Fire trigger (CV is set continuously by update_cv_density)
@@ -2338,10 +2342,6 @@ void handler_RhythmKey(s32 data) {
 						case 3: timer_add(&gate_timer[3], SIMPLE_GATE_MS, &rhythm_gate_off_3, NULL); break;
 					}
 				}
-
-				// Advance step position
-				if (tracks[i].division > 0)
-					step_position[i] = (step_position[i] + 1) % tracks[i].division;
 			}
 			monomeFrameDirty++;
 		}
@@ -2414,6 +2414,10 @@ void handler_RhythmTr(s32 data) {
 	switch(data) {
 	case 1:  // TR1 rising edge - advance all patterns (external clock)
 		for (i = 0; i < 4; i++) {
+			// Advance step position first so LED and trigger are in sync
+			if (tracks[i].division > 0)
+				step_position[i] = (step_position[i] + 1) % tracks[i].division;
+
 			if (get_euclidean_step(i, step_position[i])) {
 				// Fire trigger (CV is set continuously by update_cv_density)
 				set_tr(TR1 + i);
@@ -2427,9 +2431,6 @@ void handler_RhythmTr(s32 data) {
 					case 3: timer_add(&gate_timer[3], SIMPLE_GATE_MS, &rhythm_gate_off_3, NULL); break;
 				}
 			}
-			// Advance step position
-			if (tracks[i].division > 0)
-				step_position[i] = (step_position[i] + 1) % tracks[i].division;
 		}
 		monomeFrameDirty++;
 		break;
