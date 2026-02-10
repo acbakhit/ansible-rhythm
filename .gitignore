@@ -44,3 +44,10 @@ src/gitversion.c
 
 # Debug files
 *.dSYM/
+
+# Build/progress tracking artifacts
+BUILD_SUCCESS.md
+CODE_REVIEW_SUMMARY.md
+IMPLEMENTATION_COMPLETE.md
+PROGRESS_STATUS.md
+README_BUILD.md
