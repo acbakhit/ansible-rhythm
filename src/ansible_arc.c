@@ -41,6 +41,7 @@ static void levels_timer_note0(void* o);
 static void levels_timer_note1(void* o);
 static void levels_timer_note2(void* o);
 static void levels_timer_note3(void* o);
+static void save_rhythm_pattern(void);
 
 levels_data_t l;
 cycles_data_t c;
@@ -187,6 +188,7 @@ void handler_ArcFrontLong(s32 data) {
 		break;
 	case mArcRhythm:
 	default:
+		save_rhythm_pattern();
 		set_mode(mArcLevels);
 		break;
 	}
@@ -2306,7 +2308,6 @@ void handler_RhythmEnc(s32 data) {
 	}
 
 	monomeFrameDirty++;
-	save_rhythm_pattern();
 }
 
 // Key handler - panel buttons (simplified)
