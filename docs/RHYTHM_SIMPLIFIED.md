@@ -48,17 +48,6 @@ Each Arc ring shows its track's euclidean pattern:
 
 ---
 
-## Classic Patterns
-
-| Fill | Div | Name | Pattern |
-|------|-----|------|---------|
-| 3 | 8 | Tresillo | `X..X..X.` |
-| 5 | 8 | Cinquillo | `X.XX.XX.` |
-| 4 | 16 | Four-on-floor | `X...X...X...X...` |
-| 7 | 16 | West African | Complex bell pattern |
-
----
-
 ## Building
 
 ```bash
