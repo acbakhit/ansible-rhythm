@@ -1,13 +1,6 @@
-# Rhythm (Simplified)
+# Rhythm
 
 A streamlined 4-track euclidean rhythm generator for Ansible + Arc.
-
-**Key differences from full Rhythm:**
-- External clock only (no internal tempo)
-- 3 edit modes: FILL, DIVISION, ROTATION
-- Fixed pitch (middle C) and gate length (50ms)
-- No presets or flash storage
-- CV outputs show pattern density (fill/division ratio)
 
 ---
 
