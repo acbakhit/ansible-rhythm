@@ -198,6 +198,7 @@ void set_mode(ansible_mode_t m) {
 		break;
 	case mArcLevels:
 	case mArcCycles:
+	case mArcRhythm:
 		set_mode_arc();
 		break;
 	case mMidiStandard:
@@ -705,6 +706,7 @@ void load_flash_state(void) {
 	init_tuning();
 	init_levels();
 	init_cycles();
+	init_rhythm();
 	init_kria();
 	init_mp();
 	init_es();
@@ -825,6 +827,7 @@ int main(void)
 		default_es();
 		default_levels();
 		default_cycles();
+		default_rhythm();
 		default_midi_standard();
 		default_midi_arp();
 		default_tt();

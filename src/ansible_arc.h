@@ -85,3 +85,44 @@ void handler_CyclesRefresh(s32 data);
 void handler_CyclesKey(s32 data);
 void handler_CyclesTr(s32 data);
 void handler_CyclesTrNormal(s32 data);
+
+// RHYTHM - Simplified Mode (external clock only, no persistence)
+// Data structures are defined locally in ansible_arc.c
+
+// Keep these structures for flash state compatibility (even if unused in simplified mode)
+typedef struct {
+	uint8_t fill;           // Number of hits (0-32)
+	uint8_t division;       // Pattern length/steps (1-32)
+	int8_t rotation;        // Pattern rotation (-32 to +32)
+	uint8_t pitch;          // CV output pitch (0-127 semitones)
+	uint8_t gate_length;    // Gate/trigger duration (1-255 ms)
+	bool mute;              // Track mute state
+	uint8_t scale;          // Musical scale (0-7, 0=chromatic)
+	uint8_t octave;         // Octave offset (0-5)
+} rhythm_track_t;
+
+typedef struct {
+	rhythm_track_t tracks[4];  // 4 independent tracks
+	uint8_t tempo;             // Internal tempo (40-300 BPM)
+	uint8_t clock_div;         // Clock division (1,2,4,8,16,32)
+	bool sync_mode;            // false=free, true=synced across tracks
+	uint32_t clock_period;     // Clock period in ms
+} rhythm_pattern_t;
+
+typedef struct {
+	uint8_t preset;                        // Current preset (0-7)
+	rhythm_pattern_t patterns[ARC_NUM_PRESETS];  // 8 storable patterns
+} rhythm_state_t;
+
+// Function declarations
+void default_rhythm(void);
+void init_rhythm(void);
+void resume_rhythm(void);
+void clock_rhythm(uint8_t phase);
+void ii_rhythm(uint8_t *d, uint8_t l);
+void refresh_rhythm(void);
+void handler_RhythmEnc(s32 data);
+void handler_RhythmRefresh(s32 data);
+void handler_RhythmKey(s32 data);
+void handler_RhythmTr(s32 data);
+void handler_RhythmTrNormal(s32 data);
